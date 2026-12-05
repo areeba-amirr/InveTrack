@@ -1,0 +1,172 @@
+"""Product & partner master data services."""
+
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import InstrumentedAttribute, Session
+
+from app.models.master import (
+    CrateType,
+    Customer,
+    Product,
+    ProductCategory,
+    ProductGrade,
+    ShelfLifeRule,
+    Supplier,
+)
+from app.services import crud
+from app.services.errors import NotFound, Unprocessable
+from app.services.idempotency import WriteContext
+
+Hook = Callable[[Session, dict[str, Any], Any], None]
+
+
+@dataclass
+class Resource[M]:
+    model: type[M]
+    entity_type: str
+    label: str
+    search_cols: Callable[[], Sequence[InstrumentedAttribute[Any]]]
+    order_by: Callable[[], Sequence[Any]]
+    #: Columns that may not be set to null via PATCH.
+    required: tuple[str, ...] = ("name", "is_active")
+    validate: Hook | None = None
+    filters: dict[str, Callable[[Any], Any]] = field(default_factory=dict)
+
+    def list(
+        self,
+        db: Session,
+        *,
+        q: str | None,
+        is_active: bool | None,
+        page: int,
+        page_size: int,
+        **filters: Any,
+    ) -> tuple[list[M], int]:
+        stmt = select(self.model).order_by(*self.order_by())
+        stmt = crud.apply_common_filters(
+            stmt, self.model, q=q, search_cols=self.search_cols(), is_active=is_active
+        )
+        for name, value in filters.items():
+            if value is not None:
+                stmt = stmt.where(self.filters[name](value))
+        return crud.paginate(db, stmt, page, page_size)
+
+    def get(self, db: Session, entity_id: uuid.UUID) -> M:
+        return crud.get_or_404(db, self.model, entity_id, self.label)
+
+    def create(self, w: WriteContext, body: BaseModel) -> M:
+        data = body.model_dump()
+        if self.validate:
+            self.validate(w.db, data, None)
+        entity = self.model(**data)
+        return crud.create_entity(w, entity, self.entity_type)  # type: ignore[no-any-return]
+
+    def update(self, w: WriteContext, entity_id: uuid.UUID, body: Any) -> M:
+        entity = w.db.get(self.model, entity_id, with_for_update={"of": self.model})
+        if entity is None:
+            raise NotFound(f"{self.label} not found.")
+        changes: dict[str, Any] = body.model_dump(exclude_unset=True, exclude={"version"})
+        for key in self.required:
+            if key in changes and changes[key] is None:
+                raise Unprocessable("This field cannot be empty.", field=key)
+        if self.validate:
+            self.validate(w.db, changes, entity)
+        return crud.update_entity(  # type: ignore[no-any-return]
+            w, entity, self.entity_type, changes, body.version
+        )
+
+
+def _require_active(
+    db: Session, model: Any, entity_id: uuid.UUID | None, field_: str, label: str
+) -> None:
+    if entity_id is None:
+        return
+    obj = db.get(model, entity_id)
+    if obj is None:
+        raise Unprocessable(f"{label} does not exist.", field=field_)
+    if not obj.is_active:
+        raise Unprocessable(f"{label} is inactive.", field=field_)
+
+
+def _validate_product(db: Session, data: dict[str, Any], existing: Product | None) -> None:
+    for key, model, label in (
+        ("category_id", ProductCategory, "Category"),
+        ("default_crate_type_id", CrateType, "Crate type"),
+    ):
+        if key in data and (existing is None or getattr(existing, key) != data[key]):
+            _require_active(db, model, data[key], key, label)
+    crates = data.get("track_crates", existing.track_crates if existing else True)
+    weight = data.get("track_weight", existing.track_weight if existing else True)
+    if crates is None or weight is None:
+        raise Unprocessable("Tracking units cannot be empty.")
+    if not (crates or weight):
+        raise Unprocessable(
+            "Track at least one unit: crates and/or kilograms.", field="track_crates"
+        )
+
+
+def _validate_shelf_life(db: Session, data: dict[str, Any], existing: ShelfLifeRule | None) -> None:
+    if existing is None:  # target is fixed at creation
+        _require_active(db, Product, data.get("product_id"), "product_id", "Product")
+        _require_active(db, ProductCategory, data.get("category_id"), "category_id", "Category")
+        _require_active(db, ProductGrade, data.get("grade_id"), "grade_id", "Grade")
+
+
+categories: Resource[ProductCategory] = Resource(
+    ProductCategory, "product_category", "Category",
+    search_cols=lambda: [ProductCategory.code, ProductCategory.name],
+    order_by=lambda: [ProductCategory.name],
+)  # fmt: skip
+
+crate_types: Resource[CrateType] = Resource(
+    CrateType, "crate_type", "Crate type",
+    search_cols=lambda: [CrateType.code, CrateType.name],
+    order_by=lambda: [CrateType.name],
+    required=("name", "is_active", "tare_weight_kg"),
+)  # fmt: skip
+
+products: Resource[Product] = Resource(
+    Product, "product", "Product",
+    search_cols=lambda: [Product.sku, Product.name],
+    order_by=lambda: [Product.name],
+    required=("name", "is_active", "track_crates", "track_weight"),
+    validate=_validate_product,
+    filters={"category_id": lambda v: Product.category_id == v},
+)  # fmt: skip
+
+grades: Resource[ProductGrade] = Resource(
+    ProductGrade, "product_grade", "Grade",
+    search_cols=lambda: [ProductGrade.code, ProductGrade.name],
+    order_by=lambda: [ProductGrade.sort_order, ProductGrade.code],
+    required=("name", "is_active", "is_rejection", "sort_order"),
+)  # fmt: skip
+
+shelf_life: Resource[ShelfLifeRule] = Resource(
+    ShelfLifeRule, "shelf_life_rule", "Shelf-life rule",
+    search_cols=lambda: [ShelfLifeRule.notes, ShelfLifeRule.storage_conditions],
+    order_by=lambda: [ShelfLifeRule.created_at.desc()],
+    required=("is_active", "duration_value", "duration_unit"),
+    validate=_validate_shelf_life,
+    filters={
+        "product_id": lambda v: ShelfLifeRule.product_id == v,
+        "category_id": lambda v: ShelfLifeRule.category_id == v,
+        "grade_id": lambda v: ShelfLifeRule.grade_id == v,
+    },
+)  # fmt: skip
+
+suppliers: Resource[Supplier] = Resource(
+    Supplier, "supplier", "Supplier",
+    search_cols=lambda: [Supplier.code, Supplier.name, Supplier.contact_person, Supplier.phone],
+    order_by=lambda: [Supplier.name],
+)  # fmt: skip
+
+customers: Resource[Customer] = Resource(
+    Customer, "customer", "Customer",
+    search_cols=lambda: [Customer.code, Customer.name, Customer.contact_person, Customer.phone],
+    order_by=lambda: [Customer.name],
+)  # fmt: skip

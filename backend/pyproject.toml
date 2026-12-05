@@ -1,0 +1,61 @@
+[project]
+name = "invtrack-backend"
+version = "0.9.0"
+description = "InvTrack Industrial - API server"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "sqlalchemy>=2.0.36",
+    "psycopg[binary]>=3.2",
+    "alembic>=1.14",
+    "argon2-cffi>=23.1",
+    "pyjwt>=2.10",
+    "reportlab>=4.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "httpx>=0.28",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pypdf>=5.1",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "N"]
+# N818: HTTP-style domain errors (NotFound, Forbidden) read better without "Error".
+ignore = ["N818"]
+
+[tool.ruff.lint.pep8-naming]
+classmethod-decorators = ["declared_attr", "sqlalchemy.orm.declared_attr"]
+
+[tool.ruff.lint.per-file-ignores]
+# Generated migration DDL lines; factory-local Annotated aliases are type-like names.
+"alembic/versions/*" = ["E501"]
+"app/api/v1/routers/master.py" = ["N806"]
+# Table-style test data kept on one line for readability.
+"tests/*" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# reportlab ships without type stubs.
+module = ["alembic.*", "reportlab.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

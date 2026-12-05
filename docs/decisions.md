@@ -1,0 +1,72 @@
+# Architecture Decision Log
+
+Finalized decisions for InvTrack Industrial. Changing any of these requires a new entry that supersedes the old one.
+
+| # | Decision | Status |
+|---|---|---|
+| ADR-001 | FastAPI-managed authentication: Argon2id password hashing, short-lived JWT access tokens, rotating refresh tokens stored hashed server-side, logout revokes the session | Accepted |
+| ADR-002 | Offline batch codes are device-prefixed: `{WAREHOUSE}-{DEVICE}-{YYMMDD}-{SEQ}`. Device codes are issued by the server at device registration; the server validates the prefix against the authenticated device and a UNIQUE constraint guarantees global uniqueness | Accepted |
+| ADR-003 | Offline dispatches that conflict with server stock are **rejected** and recorded in `sync_conflicts` for supervisor review. Negative stock is never created and server state is never silently overwritten | Accepted |
+| ADR-004 | Rejected goods become **quarantine batches** in non-saleable locations. They are traceable and leave inventory only via supplier return, disposal or wastage. They are excluded from saleable stock and FEFO/FIFO allocation | Accepted |
+| ADR-005 | Labels are browser-generated printable PDFs (Code 128 + QR). Direct thermal printing (ZPL) is deferred | Accepted |
+| ADR-006 | Crates and kilograms are tracked independently everywhere. Net kg is always measured (gross − actual tare), never derived from crate count | Accepted |
+| ADR-007 | Single organization, multiple warehouses. No multi-tenancy | Accepted |
+| ADR-008 | Timestamps stored as UTC `timestamptz`. Business dates, "today" metrics and reports use **Asia/Karachi** (UTC+05:00) | Accepted |
+| ADR-009 | Python 3.12 (managed by `uv`, pinned in `backend/.python-version`), Supabase PostgreSQL as the only database, FastAPI as the only data entry point. The frontend never talks to Supabase directly | Accepted |
+| ADR-010 | TanStack Query for server state; Dexie for IndexedDB | Accepted |
+| ADR-011 | Every state-changing endpoint requires an `Idempotency-Key` (UUID) from day one, so the offline outbox (Phase 7) needs no API redesign | Accepted |
+| ADR-012 | Append-only `stock_movements` ledger. All inventory changes go through a single `InventoryService` using transactions and `SELECT … FOR UPDATE` row locks | Accepted |
+| ADR-013 | Application tables live in a dedicated Postgres schema `invtrack` that is **not** exposed by Supabase's auto-generated REST API, with RLS enabled as a second line of defence | Accepted (technical) |
+| ADR-014 | `uv` manages Python versions, virtualenvs and the lockfile (`uv.lock`) | Accepted (technical) |
+| ADR-015 | Git and GitHub (repository, remotes, CI workflows, commits) are managed by the project owner, outside the development phases | Accepted |
+| ADR-016 | Frontend API location comes from `VITE_API_BASE_URL` (default `/api/v1`, proxied by Vite in development). No hardcoded hosts | Accepted (technical) |
+| ADR-017 | Product grades are a company-wide configurable catalog (seeded A/B/C/REJECTED), not per product. `is_rejection` is a classification only; quarantine handling is Phase 3 | Accepted (Phase 1) |
+| ADR-018 | Master-data codes/SKUs are upper-case and immutable after creation; records are deactivated, never hard-deleted | Accepted (Phase 1) |
+| ADR-019 | Sessions are refresh-token families: rotation on every refresh, reuse detection revokes the family, access tokens are checked against a live family so logout is immediate. Access token in memory; refresh token in an HttpOnly SameSite=Strict cookie scoped to `/api/v1/auth` | Accepted (Phase 1) |
+| ADR-020 | Resources in warehouses the user cannot access answer 404 (not 403), so their existence is not revealed | Accepted (Phase 1) |
+| ADR-021 | Status/type columns use `varchar` + `CHECK` instead of Postgres `ENUM`, so later phases can extend values with a simple migration | Accepted (technical) |
+| ADR-022 | Local development and automated tests use a disposable PostgreSQL 17 Docker container (`invtrack-postgres-dev`, port 54329). Supabase remains the target database; the same Alembic migrations are applied there | Accepted (user decision) |
+| ADR-023 | Frontend API types are hand-maintained in `src/lib/api/types.ts`. `openapi-typescript` does not support the project's TypeScript 7; revisit when it does. `python -m app.cli openapi --out <file>` exports the schema | Accepted (technical) |
+| ADR-024 | Forms use react-hook-form + zod (agreed in the architecture); toasts use sonner (shadcn's toast component), wired to the app's own theme context instead of `next-themes` | Accepted (technical) |
+| ADR-025 | PO received totals are stored on `purchase_order_items` and changed **only** by GRN verification/reversal, inside one transaction that locks GRN → PO → PO lines (by id). A test asserts totals equal the sum of verified GRN lines | Accepted (Phase 2) |
+| ADR-026 | GRN weight capture: `GROSS_TARE` (measured gross & tare, DB enforces net = gross − tare) or `NET` (directly recorded net; gross/tare stay NULL, never invented). No fixed crate weight is assumed anywhere | Accepted (Phase 2) |
+| ADR-027 | Over-receipt (more than remaining on any ordered unit) requires `goods_receipts.approve_over_receipt` and a reason; approver/time stored. No tolerance band yet | Accepted (Phase 2) |
+| ADR-028 | Verified GRNs are never edited: correction = reversal (reason; quantities removed from PO; status CANCELLED with `reversed_at`) + new GRN with `corrects_grn_id` | Accepted (Phase 2) |
+| ADR-029 | Approved POs are amended only by *reopen* (approver, reason, only while no GRN exists) → draft → re-approval. Cancelling a partially received PO cancels the remainder | Accepted (Phase 2) |
+| ADR-030 | Segregation of duties: a PO cannot be approved by its creator (Super Admin exempt). GRN verification by the receiver is allowed (small sites) | Accepted (Phase 2) |
+| ADR-031 | Document numbers `PO-YYYY-NNNNN` / `GRN-YYYY-NNNNN` from `document_sequences` (row-locked upsert; Karachi business year) | Accepted (technical) |
+| ADR-032 | Quality inspection is per verified GRN line; partial inspections allowed; a FINAL inspection closes the line and records any unclassified remainder as `unaccounted_*` with a mandatory variance reason | Accepted (Phase 3) |
+| ADR-033 | One batch per inspection result (grade); rejection grades create QUARANTINE batches; `inspection_result_id` UNIQUE prevents duplicate batches | Accepted (Phase 3) |
+| ADR-034 | The ledger starts at putaway. Accepted-but-unplaced quantities are batch `unassigned_*`, not stock. Saleable = accepted batches in BINs | Accepted (Phase 3) |
+| ADR-035 | InventoryService (`services/inventory.py`) is the only writer of movements, balances and batch pending quantities (architecture test). Ledger append-only via trigger; quarantine ⇔ QUARANTINE location enforced by DB CHECK + composite FKs | Accepted (Phase 3) |
+| ADR-036 | QUARANTINE is a top-level location type (no children); rejected stock can only be placed there and is never saleable | Accepted (Phase 3) |
+| ADR-037 | Labels: server-generated PDF (reportlab) shown/printed in the browser; QR + Code 128 encode only the batch code. pypdf is a dev-only dependency for label tests | Accepted (technical) |
+| ADR-038 | A verified GRN cannot be reversed once quality inspection has started on it | Accepted (Phase 3) |
+| ADR-039 | Every ledger row has a UNIQUE `dedupe_key` naming the document line that produced it; together with row-locked status transitions this makes double posting impossible regardless of request path | Accepted (Phase 4) |
+| ADR-040 | A balance belongs to its location's warehouse; batches keep their receiving warehouse. The balance→batch FK pins only the quarantine flag. Batch visibility includes warehouses holding or receiving its stock | Accepted (Phase 4) |
+| ADR-041 | Same-warehouse transfers complete in one step (OUT + IN, one transaction); inter-warehouse transfers dispatch (OUT, IN_TRANSIT, not saleable) and are received at the destination (IN linked to OUT). In-transit transfers cannot be cancelled | Accepted (Phase 4) |
+| ADR-042 | Approval does not reserve stock; execution re-checks availability under lock. Reservations are Phase 5 | Accepted (Phase 4) |
+| ADR-043 | Stock-count approval generates one APPROVED PHYSICAL_COUNT adjustment per variance line (UNIQUE per line) carrying the counted system quantity; applying is refused if the balance changed since (recount via refresh). Optional immediate application in the same transaction | Accepted (Phase 4) |
+| ADR-044 | Crates and kg are independent, so one correction may post a DECREASE and an INCREASE row; a DB CHECK enforces sign per movement type | Accepted (Phase 4) |
+| ADR-045 | Segregation of duties for transfers, adjustments, wastage (requester ≠ approver) and counts (creator/submitter ≠ reviewer); Super Admin exempt | Accepted (Phase 4) |
+| ADR-046 | Migration 0005 downgrade refuses to run once Phase 4 movements exist instead of deleting ledger history | Accepted (technical) |
+| ADR-047 | FEFO uses the supplier best-before, else the shelf-life estimate (labelled), else FIFO by received date after dated stock. Only an ACTUAL past best-before blocks allocation; a passed estimate is flagged | Accepted (Phase 5, signed off) |
+| ADR-048 | Reservations are totals on `inventory_balances.reserved_*` (CHECK 0 ≤ reserved ≤ on hand) plus `stock_reservations` detail rows; both changed only by InventoryService under batch → balance locks. Reserving/releasing write no ledger row | Accepted (Phase 5) |
+| ADR-049 | Crates and kg are reserved independently in one FEFO walk; units a line did not order are measured at picking and drawn from unreserved stock at dispatch | Accepted (Phase 5, signed off) |
+| ADR-050 | Phase 4 operations consume only unreserved stock; lost reserved stock goes through a picking exception (RELEASE_SHORTFALL) first | Accepted (Phase 5, signed off) |
+| ADR-051 | Picking moves no stock (no staging location); a DISPATCH movement on confirmation is the only outbound ledger row, carrying `sales_order_id` | Accepted (Phase 5) |
+| ADR-052 | Sales orders are confirmed by Warehouse Manager / Admin, never by their creator (Super Admin exempt). Ordered quantities are never altered; shortages are reported and partially dispatched orders are short-closed with a reason | Accepted (Phase 5, signed off) |
+| ADR-053 | A scan only identifies the batch: it must match the picking line before quantities can be recorded; mismatches are audited and handled as exceptions | Accepted (Phase 5) |
+| ADR-054 | Dashboards, analytics and reports are read-only SQL aggregations over existing tables and reuse the Phase 3–5 bucket definitions; `stock_summary` gained an `expired` bucket (excluded from saleable) so the whole app has one definition | Accepted (Phase 6) |
+| ADR-055 | Alert thresholds live in `alert_rules` (global + product/warehouse overrides, most specific wins); nothing is hardcoded in evaluators | Accepted (Phase 6) |
+| ADR-056 | Alert evaluation is idempotent: partial UNIQUE open-condition index, refresh instead of insert, auto-resolve when cleared, dismiss suppresses until cleared; runs serialized by an advisory lock; triggered on stale page open, on demand, or by CLI | Accepted (Phase 6, signed off) |
+| ADR-057 | Expired = actual best-before passed; estimate-passed is a separate labelled category | Accepted (Phase 6, signed off) |
+| ADR-058 | Valuation = on-hand × PO-line unit price for priced batches only, always with coverage and an unpriced warning | Accepted (Phase 6, signed off) |
+| ADR-059 | Reports are one SQL query each; CSV/PDF exports reuse that query and filters (capped by `REPORT_EXPORT_MAX_ROWS`); PDF via existing reportlab dependency | Accepted (Phase 6) |
+| ADR-060 | Recharts 3.10.0 (agreed stack) for charts; series never mix kg and crates | Accepted (technical) |
+| ADR-061 | Offline writes are queued per device and replayed by `POST /sync/push` through the EXISTING services inside a normal `WriteContext`; the client transaction UUID is the Idempotency-Key, so `idempotency_records` prevents duplicates exactly as for online writes. No offline stock calculation exists | Accepted (Phase 7, signed off) |
+| ADR-062 | `sync_operations` keeps one row per transaction (PK = client UUID) with the original payload, the server decision and supervisor review. ACCEPTED / REJECTED / CONFLICT are final; BLOCKED is re-evaluated when re-sent | Accepted (Phase 7, signed off) |
+| ADR-063 | Server state wins. State that changed underneath a device (stock, reservation, location, record state, batch-code collision) is a CONFLICT for supervisor review; every failed dispatch is a CONFLICT (ADR-003). Review records a decision and never replays | Accepted (Phase 7, signed off) |
+| ADR-064 | Offline resume: when the server is unreachable (not when it rejects the session), the last user who signed in on the device and did not sign out resumes for up to the refresh-token lifetime. Only their public profile is stored; tokens stay in memory / HttpOnly cookie. An offline sign-out revokes the server session on the next start | Accepted (Phase 7, signed off) |
+| ADR-065 | IndexedDB (Dexie 4.4.7): one database per user (cache + outbox) plus one per device (device code, batch counter, last profile). Sign-out deletes the cache; unsynchronized work is kept for its owner only | Accepted (Phase 7) |
+| ADR-066 | PWA via vite-plugin-pwa 2.0.0 (Workbox `generateSW`): precache the app shell only; `/api` is never cached by the service worker. Background Sync (where supported) only wakes an open tab, which performs the sync. Frontend tests use Vitest 5.1.0 + fake-indexeddb 6.2.8 | Accepted (technical) |
