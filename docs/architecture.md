@@ -25,13 +25,13 @@
 └──────────────────────────────┬────────────────────────────────────────┘
                                │ psycopg 3 · SQLAlchemy pool · Alembic
 ┌──────────────────────────────▼────────────────────────────────────────┐
-│ Supabase PostgreSQL: schema "invtrack" (private, not in the REST API) │
+│ PostgreSQL 17 (Docker Compose "db"): schema "invtrack" (private)      │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
 ## 2. Principles
 
-1. **One entry point for data.** The browser talks only to FastAPI and never to Supabase. Database credentials exist only in `backend/.env`.
+1. **One entry point for data.** The browser talks only to FastAPI and never to the database. Database credentials exist only in server-side `.env` files (the root `.env` for Docker Compose, `backend/.env` for manual runs).
 2. **The ledger is the truth.** `stock_movements` is append-only, and `inventory_balances` is a cached current state updated in the same transaction. See [database-design.md](database-design.md).
 3. **Thin routers, rich services.** Routers parse, authorize and delegate. Services own the rules and the commit/rollback.
 4. **Idempotent writes.** Every POST/PUT/PATCH/DELETE carries an `Idempotency-Key` UUID. A retry with the same key returns the original result. Offline sync (Phase 7) builds on this.
@@ -80,7 +80,7 @@ Phase 1 endpoints (auth, users, roles, audit, master data) are listed in [phase-
 - psycopg 3 driver (`postgresql+psycopg://`), `pool_pre_ping`, and a short connect timeout.
 - Server-side prepared statements are disabled, so it's safe behind poolers.
 - `search_path=invtrack,public` and session `timezone=UTC`.
-- Alembic keeps its version table in `invtrack`, and manages only tables in that schema (Supabase's `auth`, `storage` and other schemas are ignored).
+- Alembic keeps its version table in `invtrack`, and manages only tables in that schema (any other schemas in the database are ignored).
 
 ## 4. Frontend layout
 
@@ -125,15 +125,9 @@ Theme tokens are defined in `styles/globals.css`:
 
 Anything prefixed `VITE_` ends up in the browser bundle, so it must never contain secrets.
 
-## 6. Supabase setup
+## 6. Local Docker setup
 
-Development and tests currently run against a local Docker PostgreSQL (ADR-022). To point the backend at Supabase:
-
-1. Create a Supabase project.
-2. Dashboard → **Connect**. Copy the **Session pooler** string (port 5432) for `DATABASE_URL`, and optionally the **Direct** string for `MIGRATION_DATABASE_URL`.
-3. Change the scheme to `postgresql+psycopg://` and append `?sslmode=require`.
-4. Run `python -m uv run alembic upgrade head`. This creates the private `invtrack` schema and revokes access for `anon` and `authenticated`.
-5. Check `GET /api/v1/health/ready` → `{"database": "ok"}`.
+The application runs on local PostgreSQL 17 through Docker Compose (ADR-067); Supabase is not used. `docker-compose.yml` starts `db` (PostgreSQL, volume `invtrack_pgdata`, health check), `migrate` (one-shot `alembic upgrade head` after the database is healthy), `api` (starts only after the migration succeeded) and `web` (nginx: the built app plus a same-origin proxy of `/api` to `api:8000`). Settings come from the root `.env` (template: `.env.example`). Step-by-step instructions are in the README, under "Local Docker setup".
 
 ## 7. Insight layer (Phase 6)
 

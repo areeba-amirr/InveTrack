@@ -878,8 +878,8 @@ sequenceDiagram
 | **Pydantic** | Request and response validation, settings | `schemas/`, `core/config.py` |
 | **SQLAlchemy 2** | ORM and SQL expression building | `models/`, `services/` |
 | **Alembic** | Versioned schema migrations, including the seeded roles and alert rules | `backend/alembic/versions` |
-| **PostgreSQL 17** | Single source of truth; constraints, triggers, row locks, advisory locks | Docker `invtrack-postgres-dev` |
-| **Docker** | Runs the local PostgreSQL | dev setup |
+| **PostgreSQL 17** | Single source of truth; constraints, triggers, row locks, advisory locks | Docker Compose service `db` |
+| **Docker Compose** | Runs the complete local stack: `db`, `migrate`, `api`, `web` | `docker-compose.yml` |
 | **psycopg 3** | PostgreSQL driver | `db/session.py` |
 | **Argon2 (argon2-cffi), PyJWT** | Password hashing, tokens | `core/security.py` |
 | **ReportLab** | PDF report export | `services/reports.py` `to_pdf` |
@@ -896,7 +896,7 @@ sequenceDiagram
 | **Partial** | Alerts are in-app only. Valuation depends on PO prices and has no currency field. The movement chart omits "Received" with some filters. Several dashboard labels can mislead (audit M1–M17). |
 | **Planned (Phase 9, not implemented)** | UI/UX restructure (decisions D1–D5 in `docs/PHASE_9_UI_UX_AUDIT.md`). **Blocked:** the frontend source (`frontend/src`) is missing from the workspace. |
 | **Known limitations** | Rate limiting is per process. IndexedDB is not encrypted. Offline mode is for temporary outages, not independent operation; two offline devices can conflict. There is no staging location during picking. A count refused because stock changed must be recounted. There is no supplier or customer portal, and no ERP or accounting integration (NOT VERIFIED that none is intended; none exists in source). |
-| **Needs external configuration** | `backend/.env`: `DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGINS`, cookie security. Supabase or managed PostgreSQL for production. A reverse proxy with HTTPS and a rate limit. Scheduling `python -m app.cli evaluate-alerts` (cron) if alerts must refresh without users. Printer and scanner setup. |
+| **Needs external configuration** | `backend/.env`: `DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGINS`, cookie security. A managed PostgreSQL server for production (locally, Docker Compose provides the database). A reverse proxy with HTTPS and a rate limit. Scheduling `python -m app.cli evaluate-alerts` (cron) if alerts must refresh without users. Printer and scanner setup. |
 
 ---
 

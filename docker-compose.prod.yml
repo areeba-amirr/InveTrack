@@ -1,5 +1,6 @@
-# InvTrack Industrial: production-like stack (web + API). The database is EXTERNAL (Supabase or
-# a managed PostgreSQL with TLS); its URL comes from backend/.env.production (never committed).
+# InvTrack Industrial: production-like stack (web + API). The database is EXTERNAL (a managed
+# PostgreSQL server with TLS); its URL comes from backend/.env.production (never committed).
+# For local development use docker-compose.yml instead (it includes its own database).
 #
 #   cp backend/.env.example backend/.env.production    # fill in real values, APP_ENV=production
 #   docker compose -f docker-compose.prod.yml build
