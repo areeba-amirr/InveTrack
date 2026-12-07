@@ -306,6 +306,7 @@ INCREASE_TYPES = frozenset(
         "TRANSFER_IN",
         "ADJUSTMENT_INCREASE",
         "RECONCILIATION_INCREASE",
+        "STOCK_IN",
     }
 )
 

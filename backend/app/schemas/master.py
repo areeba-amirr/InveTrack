@@ -3,9 +3,10 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
 from app.schemas.common import (
+    Barcode,
     Code,
     LocationCode,
     Name,
@@ -15,7 +16,11 @@ from app.schemas.common import (
     ORMModel,
     Phone,
     Ref,
+    ReorderQty,
+    RequiredBarcode,
+    StockLevel,
     StrictCreate,
+    Unit,
     VersionedUpdate,
 )
 
@@ -79,6 +84,16 @@ class CrateTypeOut(AuditedOut):
 
 # ------------------------------------------------------------------ products
 
+#: Most barcodes one product may have.
+MAX_PRODUCT_BARCODES = 50
+BarcodeList = Annotated[list[RequiredBarcode], Field(max_length=MAX_PRODUCT_BARCODES)]
+
+
+class ProductBarcodeOut(ORMModel):
+    id: uuid.UUID
+    barcode: str
+    created_at: datetime
+
 
 class ProductCreate(StrictCreate):
     sku: Code
@@ -89,6 +104,15 @@ class ProductCreate(StrictCreate):
     track_weight: bool = True
     default_crate_type_id: uuid.UUID | None = None
     is_active: bool = True
+    # Simplified stock system (migration 0009). `barcode` is the older single-barcode field and
+    # is still accepted: it is registered first, before the codes in `barcodes`.
+    barcode: Barcode = None
+    #: Every barcode this product is known by (migration 0010). A barcode identifies the product,
+    #: not a unit: one entry per distinct barcode, however many packets carry it.
+    barcodes: BarcodeList = Field(default_factory=list)
+    unit: Unit = "pcs"
+    min_stock_level: StockLevel = 0
+    reorder_qty: ReorderQty = 1
 
     @model_validator(mode="after")
     def _units(self) -> "ProductCreate":
@@ -105,6 +129,21 @@ class ProductUpdate(VersionedUpdate):
     track_weight: bool | None = None
     default_crate_type_id: uuid.UUID | None = None
     is_active: bool | None = None
+    #: Older single-barcode field: a value replaces the first (primary) barcode, null removes it.
+    barcode: Barcode = None
+    #: The complete list of the product's barcodes (migration 0010): codes not yet registered are
+    #: added, registered codes missing from the list are removed (deactivated, history kept).
+    #: Leave it out to keep the barcodes as they are.
+    barcodes: BarcodeList | None = None
+    unit: Unit | None = None
+    min_stock_level: StockLevel | None = None
+    reorder_qty: ReorderQty | None = None
+
+    @model_validator(mode="after")
+    def _one_barcode_field(self) -> "ProductUpdate":
+        if "barcode" in self.model_fields_set and self.barcodes is not None:
+            raise ValueError("Send either barcode or barcodes, not both.")
+        return self
 
 
 class ProductOut(AuditedOut):
@@ -115,6 +154,37 @@ class ProductOut(AuditedOut):
     track_crates: bool
     track_weight: bool
     default_crate_type: Ref | None
+    #: The first (primary) barcode; all of them are in `barcodes`.
+    barcode: str | None
+    barcodes: list[ProductBarcodeOut]
+    unit: str
+    min_stock_level: int
+    reorder_qty: int
+    #: Product photo: null when there is none. Fetch it from /products/{id}/image.
+    image_key: str | None
+    image_width: int | None
+    image_height: int | None
+    image_size_bytes: int | None
+    image_updated_at: datetime | None
+
+
+class BarcodeOwner(ORMModel):
+    id: uuid.UUID
+    sku: str
+    name: str
+    is_active: bool
+
+
+class BarcodeCheck(BaseModel):
+    """Is this barcode free to register for a product?"""
+
+    barcode: str
+    #: available | this_product (already registered for it) | other_product (assigned elsewhere)
+    status: Literal["available", "this_product", "other_product"]
+    #: The product it is registered to, and the form it was saved in (e.g. the 12-digit UPC-A
+    #: form of a scanned 13-digit EAN), when it is registered.
+    product: BarcodeOwner | None = None
+    registered_as: str | None = None
 
 
 # ------------------------------------------------------------------ grades

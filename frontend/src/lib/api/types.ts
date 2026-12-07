@@ -131,6 +131,34 @@ export interface Product extends Audited {
   track_crates: boolean
   track_weight: boolean
   default_crate_type: Ref | null
+  /** Simplified stock system (Phase 3). The first (primary) of `barcodes`. */
+  barcode: string | null
+  /** Every barcode the product is known by, oldest first (pre-Phase 5). */
+  barcodes: ProductBarcode[]
+  unit: string
+  min_stock_level: number
+  reorder_qty: number
+  /** Product photo: null when there is none. The file is served by /products/{id}/image. */
+  image_key: string | null
+  image_width: number | null
+  image_height: number | null
+  image_size_bytes: number | null
+  image_updated_at: string | null
+}
+
+export interface ProductBarcode {
+  id: string
+  barcode: string
+  created_at: string
+}
+
+/** GET /product-barcodes/check: can this barcode be registered for a product? */
+export interface BarcodeCheck {
+  barcode: string
+  status: 'available' | 'this_product' | 'other_product'
+  product: { id: string; sku: string; name: string; is_active: boolean } | null
+  /** The form it was saved in (e.g. the 12-digit UPC-A form of a scanned 13-digit EAN). */
+  registered_as: string | null
 }
 
 export interface Grade extends Audited {
@@ -1594,4 +1622,111 @@ export interface PullOut {
   picking_tasks: PickingTask[]
   dispatchable: OffDispatchable[]
   truncated: string[]
+}
+
+// ---------------------------------------------------------------- simplified stock system
+// Mirrors backend/app/schemas/stock.py. Quantities are whole numbers in the product's unit.
+
+export interface LowStockProduct {
+  product_id: UUID
+  sku: string
+  name: string
+  unit: string
+  available: number
+  min_stock_level: number
+  reorder_qty: number
+}
+
+export interface StockActivity {
+  id: UUID
+  occurred_at: ISODateTime
+  movement_type: string
+  product_id: UUID
+  product_name: string
+  sku: string
+  unit: string
+  batch_code: string
+  /** Signed: positive = stock added, negative = stock removed. */
+  quantity: number
+  balance_after: number
+  actor_name: string | null
+}
+
+export interface PendingPurchaseOrder {
+  id: UUID
+  po_number: string
+  supplier_name: string
+  status: POStatus
+  order_date: string
+}
+
+export interface StockDashboard {
+  total_products: number
+  total_stock_quantity: number
+  low_stock_count: number
+  low_stock: LowStockProduct[]
+  pending_po_count: number
+  pending_purchase_orders: PendingPurchaseOrder[]
+  recent_activity: StockActivity[]
+}
+
+// ---------------------------------------------------------------- dealer prices (Phase 3)
+// Mirrors backend/app/schemas/stock.py. Money values arrive as decimal strings.
+
+export interface PriceDealer {
+  id: UUID
+  code: string
+  name: string
+  is_active: boolean
+}
+
+export interface PriceProduct {
+  id: UUID
+  sku: string
+  name: string
+  unit: string
+  is_active: boolean
+}
+
+/** One recorded price (a row of the price history). */
+export interface SupplierPrice {
+  id: UUID
+  supplier: PriceDealer
+  product: PriceProduct
+  unit_price: string
+  recorded_at: ISODateTime
+  recorded_by_name: string | null
+  notes: string | null
+}
+
+/** A dealer's latest price for a product, compared with the other active dealers. */
+export interface CurrentPrice {
+  supplier: PriceDealer
+  product: PriceProduct
+  unit_price: string
+  recorded_at: ISODateTime
+  previous_price: string | null
+  change: string | null
+  is_lowest: boolean
+  above_lowest: string | null
+  price_count: number
+}
+
+// ------------------------------------------------------------------ product lookup (Phase 4)
+
+/** GET /stock/lookup: the product a scanned or typed code belongs to. */
+export interface ProductLookup {
+  product: Product
+  matched_by: 'barcode' | 'code'
+  /** Usable stock (on hand minus reserved, not quarantined); 0 if never received. */
+  current_stock: number
+  /** False for inactive products: they must not be used in stock operations. */
+  available_for_operations: boolean
+}
+
+/** GET /stock/products/{id}: current stock of one product. */
+export interface ProductStock {
+  product_id: string
+  current_stock: number
+  available_for_operations: boolean
 }

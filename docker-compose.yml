@@ -80,6 +80,9 @@ services:
       timeout: 5s
       retries: 12
       start_period: 15s
+    # Product photos (files). The database keeps only each photo's key and size.
+    volumes:
+      - media:/app/media
     # API docs at http://localhost:8000/api/docs (localhost only).
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
@@ -96,3 +99,5 @@ services:
 volumes:
   pgdata:
     name: invtrack_pgdata
+  media:
+    name: invtrack_media

@@ -21,10 +21,16 @@ import { liveTransport } from './transport'
 
 const TICK_MS = 30_000
 
+/**
+ * Offline work (device registration, local cache, background sync) is switched off in the
+ * simplified stock system. The code is kept; set to true to re-enable it.
+ */
+const OFFLINE_FEATURES = false
+
 export function OfflineProvider({ children }: { children: ReactNode }) {
   const { user, status, can } = useAuth()
   const queryClient = useQueryClient()
-  const enabled = !!user && (status === 'authenticated' || status === 'offline') && can('offline.use')
+  const enabled = OFFLINE_FEATURES && !!user && (status === 'authenticated' || status === 'offline') && can('offline.use')
   const db = useMemo(() => (enabled && user ? getUserDb(user.id) : null), [enabled, user])
   const [device, setDevice] = useState<StoredDevice | null>(null)
   const [syncing, setSyncing] = useState(false)

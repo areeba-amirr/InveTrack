@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     alert_auto_evaluate_minutes: int = 5
     #: Upper bound on rows in one CSV / PDF report export.
     report_export_max_rows: int = 10000
+    #: Folder for uploaded files (product photos). In Docker this is a named volume.
+    media_dir: str = "media"
+    #: Largest product photo accepted for upload (the stored copy is re-encoded and smaller).
+    product_image_max_bytes: int = Field(default=5 * 1024 * 1024, ge=100_000)
 
     jwt_secret: str = Field(default="", repr=False)
     access_token_minutes: int = Field(default=15, ge=1, le=120)

@@ -82,7 +82,8 @@ interface RequestOptions {
 
 async function rawFetch(method: Method, path: string, opts: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = { Accept: 'application/json' }
-  if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
+  const binary = opts.body instanceof Blob
+  if (opts.body !== undefined) headers['Content-Type'] = binary ? (opts.body as Blob).type || 'application/octet-stream' : 'application/json'
   if (method !== 'GET') headers['Idempotency-Key'] = opts.idempotencyKey ?? crypto.randomUUID()
   const token = getAccessToken()
   if (token) headers.Authorization = `Bearer ${token}`
@@ -93,7 +94,7 @@ async function rawFetch(method: Method, path: string, opts: RequestOptions): Pro
     return await fetch(`${API_BASE_URL}${path}`, {
       method,
       headers,
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      body: opts.body === undefined ? undefined : binary ? (opts.body as Blob) : JSON.stringify(opts.body),
       signal,
       credentials: 'include',
     })
@@ -208,6 +209,8 @@ export const api = {
   put: <T>(path: string, body?: unknown, idempotencyKey?: string) => request<T>('PUT', path, { body, idempotencyKey }),
   patch: <T>(path: string, body?: unknown, idempotencyKey?: string) => request<T>('PATCH', path, { body, idempotencyKey }),
   delete: <T>(path: string, idempotencyKey?: string) => request<T>('DELETE', path, { idempotencyKey }),
+  /** Send a file (e.g. a product photo) as the request body, with its own content type. */
+  upload: <T>(path: string, file: Blob, idempotencyKey?: string) => request<T>('PUT', path, { body: file, idempotencyKey }),
   /** Auth endpoints: no automatic refresh-and-retry. */
   auth: <T>(path: string, body?: unknown) => request<T>('POST', path, { body, noAuthRetry: true }),
 }

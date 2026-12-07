@@ -6,19 +6,21 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.models.master import (
     CrateType,
     Customer,
     Product,
+    ProductBarcode,
     ProductCategory,
     ProductGrade,
     ShelfLifeRule,
     Supplier,
 )
-from app.services import crud
+from app.services import audit, crud, product_barcodes
+from app.services.audit import AuditAction
 from app.services.errors import NotFound, Unprocessable
 from app.services.idempotency import WriteContext
 
@@ -130,11 +132,101 @@ crate_types: Resource[CrateType] = Resource(
     required=("name", "is_active", "tare_weight_kg"),
 )  # fmt: skip
 
-products: Resource[Product] = Resource(
+
+class ProductResource(Resource[Product]):
+    """Products also carry several barcodes (product_barcodes, migration 0010)."""
+
+    def list(
+        self,
+        db: Session,
+        *,
+        q: str | None,
+        is_active: bool | None,
+        page: int,
+        page_size: int,
+        **filters: Any,
+    ) -> tuple[list[Product], int]:
+        stmt = select(Product).order_by(*self.order_by())
+        stmt = crud.apply_common_filters(stmt, Product, q=None, search_cols=[], is_active=is_active)
+        cond = crud.search_filter(q, *self.search_cols())
+        if cond is not None:
+            # Any of the product's barcodes matches, not only the primary one.
+            by_barcode = crud.search_filter(q, ProductBarcode.barcode)
+            assert by_barcode is not None
+            stmt = stmt.where(
+                or_(
+                    cond,
+                    exists().where(
+                        ProductBarcode.product_id == Product.id,
+                        ProductBarcode.is_active.is_(True),
+                        by_barcode,
+                    ),
+                )
+            )
+        for name, value in filters.items():
+            if value is not None:
+                stmt = stmt.where(self.filters[name](value))
+        return crud.paginate(db, stmt, page, page_size)
+
+    def create(self, w: WriteContext, body: BaseModel) -> Product:
+        data = body.model_dump()
+        legacy = data.pop("barcode", None)
+        listed = data.pop("barcodes", [])
+        wanted = ([legacy] if legacy else []) + listed
+        field = "barcode" if legacy and not listed else "barcodes"
+        if self.validate:
+            self.validate(w.db, data, None)
+        product = Product(**data)
+        if not wanted:
+            return crud.create_entity(w, product, self.entity_type)  # type: ignore[no-any-return]
+        product.created_by = product.updated_by = w.actor.id
+        w.db.add(product)
+        w.db.flush()
+        product_barcodes.set_barcodes(w, product, wanted, field=field)
+        w.db.refresh(product)
+        audit.record(
+            w.db, action=AuditAction.CREATE, entity_type=self.entity_type, entity_id=product.id,
+            actor_id=w.actor.id, meta=w.meta,
+            after=audit.snapshot(product) | {"barcodes": product_barcodes.active_codes(product)},
+        )  # fmt: skip
+        return product
+
+    def update(self, w: WriteContext, entity_id: uuid.UUID, body: Any) -> Product:
+        entity = w.db.get(Product, entity_id, with_for_update={"of": Product})
+        if entity is None:
+            raise NotFound(f"{self.label} not found.")
+        changes: dict[str, Any] = body.model_dump(exclude_unset=True, exclude={"version"})
+        for key in self.required:
+            if key in changes and changes[key] is None:
+                raise Unprocessable("This field cannot be empty.", field=key)
+        if self.validate:
+            self.validate(w.db, changes, entity)
+        wanted: list[str] | None = changes.pop("barcodes", None)
+        field = "barcodes"
+        if "barcode" in changes:
+            field = "barcode"  # the older single-barcode field
+            wanted = product_barcodes.legacy_update(entity, changes.pop("barcode"))
+        if wanted is None:
+            return crud.update_entity(w, entity, self.entity_type, changes, body.version)  # type: ignore[no-any-return]
+        crud.check_version(entity, body.version)
+        before = {"barcode": entity.barcode, "barcodes": product_barcodes.active_codes(entity)}
+        product_barcodes.set_barcodes(w, entity, wanted, field=field)
+        # The barcode columns are already updated: put the old values back into the "before".
+        after = {"barcodes": product_barcodes.active_codes(entity)}
+        return crud.update_entity(  # type: ignore[no-any-return]
+            w, entity, self.entity_type, changes, body.version,
+            extra_before=before, extra_after=after,
+        )  # fmt: skip
+
+
+products: ProductResource = ProductResource(
     Product, "product", "Product",
-    search_cols=lambda: [Product.sku, Product.name],
+    search_cols=lambda: [Product.sku, Product.name, Product.barcode],
     order_by=lambda: [Product.name],
-    required=("name", "is_active", "track_crates", "track_weight"),
+    required=(
+        "name", "is_active", "track_crates", "track_weight", "unit", "min_stock_level",
+        "reorder_qty",
+    ),
     validate=_validate_product,
     filters={"category_id": lambda v: Product.category_id == v},
 )  # fmt: skip

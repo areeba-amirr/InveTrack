@@ -1,13 +1,12 @@
 import { NavLink, useLocation } from 'react-router'
 
-import { CURRENT_PHASE, isNavItemActive, visibleGroups } from '@/app/navigation'
+import { CURRENT_PHASE, isNavItemActive, visibleItems } from '@/app/navigation'
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -25,9 +24,7 @@ function BrandMark() {
       </div>
       <div className="flex min-w-0 flex-col leading-tight group-data-[collapsible=icon]:hidden">
         <span className="truncate text-sm font-semibold text-sidebar-accent-foreground">InvTrack</span>
-        <span className="truncate text-[11px] uppercase tracking-wider text-sidebar-foreground/60">
-          Industrial
-        </span>
+        <span className="truncate text-[11px] text-sidebar-foreground/60">Stock Management</span>
       </div>
     </div>
   )
@@ -37,7 +34,7 @@ export function AppSidebar() {
   const { pathname } = useLocation()
   const { isMobile, setOpenMobile } = useSidebar()
   const { can } = useAuth()
-  const groups = visibleGroups(can)
+  const items = visibleItems(can)
 
   return (
     <Sidebar collapsible="icon">
@@ -45,38 +42,28 @@ export function AppSidebar() {
         <BrandMark />
       </SidebarHeader>
       <SidebarContent>
-        {groups.map((group) => (
-          <SidebarGroup key={group.label}>
-            <SidebarGroupLabel className="uppercase tracking-wider text-[11px] text-sidebar-foreground/50">
-              {group.label}
-            </SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {group.items.map((item) => {
-                  const active = isNavItemActive(item, pathname)
-                  return (
-                    <SidebarMenuItem key={item.path}>
-                      <SidebarMenuButton asChild isActive={active} tooltip={item.title}>
-                        <NavLink to={item.path} onClick={() => isMobile && setOpenMobile(false)}>
-                          <item.icon />
-                          <span>{item.title}</span>
-                          {item.phase > CURRENT_PHASE ? (
-                            <span className="ml-auto text-[10px] text-sidebar-foreground/40 group-data-[collapsible=icon]:hidden">P{item.phase}</span>
-                          ) : null}
-                        </NavLink>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  )
-                })}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        ))}
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu className="gap-1">
+              {items.map((item) => (
+                <SidebarMenuItem key={item.path}>
+                  <SidebarMenuButton asChild isActive={isNavItemActive(item, pathname)} tooltip={item.title} className="h-10">
+                    <NavLink to={item.path} onClick={() => isMobile && setOpenMobile(false)}>
+                      <item.icon />
+                      <span>{item.title}</span>
+                      {item.phase > CURRENT_PHASE ? (
+                        <span className="ml-auto text-[10px] text-sidebar-foreground/40 group-data-[collapsible=icon]:hidden">Soon</span>
+                      ) : null}
+                    </NavLink>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
       </SidebarContent>
       <SidebarFooter>
-        <p className="px-2 pb-1 text-[11px] text-sidebar-foreground/50 group-data-[collapsible=icon]:hidden">
-          v0.9.0 · Phase 8
-        </p>
+        <p className="px-2 pb-1 text-[11px] text-sidebar-foreground/50 group-data-[collapsible=icon]:hidden">InvTrack · Stock Management</p>
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

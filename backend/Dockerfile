@@ -20,6 +20,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH" \
 RUN useradd --system --no-create-home --home-dir /app invtrack
 WORKDIR /app
 COPY --from=build --chown=invtrack:invtrack /app /app
+# Uploaded product photos. Mount a volume here (docker-compose does) so they survive upgrades.
+RUN mkdir -p /app/media && chown invtrack:invtrack /app/media
 USER invtrack
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

@@ -1,11 +1,24 @@
 """Product and partner master data."""
 
 import uuid
+from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, Index, Integer, Numeric, String, Text, text, true
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    func,
+    text,
+    true,
+)
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, foreign, mapped_column, relationship
 
 from app.db.base import AuditedMixin, Base, UUIDPrimaryKeyMixin, fk
 
@@ -41,6 +54,20 @@ class Product(UUIDPrimaryKeyMixin, AuditedMixin, Base):
     __table_args__ = (
         CheckConstraint("sku ~ '^[A-Z0-9][A-Z0-9_-]{0,31}$'", name="sku_format"),
         CheckConstraint("track_crates OR track_weight", name="tracks_at_least_one_unit"),
+        # Simplified stock system (migration 0009). A barcode identifies a PRODUCT (not a unit).
+        CheckConstraint("barcode IS NULL OR barcode ~ '^[!-~]{1,64}$'", name="barcode_format"),
+        CheckConstraint("min_stock_level >= 0", name="min_stock_level_nonneg"),
+        CheckConstraint("reorder_qty > 0", name="reorder_qty_positive"),
+        # Product photo file key (migration 0010): hex only, so it can never form another path.
+        CheckConstraint(
+            "image_key IS NULL OR image_key ~ '^[0-9a-f]{32}$'", name="image_key_format"
+        ),
+        Index(
+            "uq_products_barcode",
+            "barcode",
+            unique=True,
+            postgresql_where=text("barcode IS NOT NULL"),
+        ),
     )
 
     sku: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
@@ -55,9 +82,70 @@ class Product(UUIDPrimaryKeyMixin, AuditedMixin, Base):
     default_crate_type_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), fk("crate_types.id")
     )
+    #: Simplified stock system: product-level barcode (EAN-13 / EAN-8 / UPC-A / Code 128).
+    barcode: Mapped[str | None] = mapped_column(String(64))
+    #: Display unit for whole-number quantities ("pcs", "box", "pack", ...).
+    unit: Mapped[str] = mapped_column(String(20), server_default="pcs", nullable=False)
+    #: Low-stock alert when available quantity <= this level (0 = no alert).
+    min_stock_level: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
+    #: Quantity suggested on a reorder / draft purchase order.
+    reorder_qty: Mapped[int] = mapped_column(Integer, server_default="1", nullable=False)
+    #: Product photo (migration 0010). The image itself is a file in the media folder
+    #: (services/product_images); the database keeps only its random file key and metadata.
+    image_key: Mapped[str | None] = mapped_column(String(32))
+    image_size_bytes: Mapped[int | None] = mapped_column(Integer)
+    image_width: Mapped[int | None] = mapped_column(Integer)
+    image_height: Mapped[int | None] = mapped_column(Integer)
+    image_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     category: Mapped[ProductCategory | None] = relationship(lazy="joined")
     default_crate_type: Mapped[CrateType | None] = relationship(lazy="joined")
+    #: The product's active barcodes, oldest first (the first is also kept in `barcode`).
+    barcodes: Mapped[list["ProductBarcode"]] = relationship(
+        primaryjoin=lambda: (
+            (Product.id == foreign(ProductBarcode.product_id)) & ProductBarcode.is_active
+        ),
+        order_by=lambda: (ProductBarcode.created_at, ProductBarcode.id),
+        lazy="selectin",
+        viewonly=True,
+    )
+
+
+class ProductBarcode(UUIDPrimaryKeyMixin, Base):
+    """One barcode registered for a product (migration 0010). A product may have several (for
+    example the same item from different manufacturers or pack designs). A barcode identifies the
+    PRODUCT, not a unit: ten packets with the same barcode are one row here.
+
+    An active barcode belongs to exactly one product. Removing a barcode deactivates its row
+    (history is kept); only then may another product register it.
+    """
+
+    __tablename__ = "product_barcodes"
+    __table_args__ = (
+        CheckConstraint("barcode ~ '^[!-~]{1,64}$'", name="barcode_format"),
+        CheckConstraint(
+            "is_active OR deactivated_at IS NOT NULL", name="deactivated_when_inactive"
+        ),
+        Index(
+            "uq_product_barcodes_active_barcode",
+            "barcode",
+            unique=True,
+            postgresql_where=text("is_active"),
+        ),
+        Index("ix_product_barcodes_product_id", "product_id"),
+    )
+
+    product_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), fk("products.id"), nullable=False
+    )
+    barcode: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=true(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), fk("users.id"))
+    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deactivated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), fk("users.id"))
 
 
 class ProductGrade(UUIDPrimaryKeyMixin, AuditedMixin, Base):
@@ -136,6 +224,38 @@ class Supplier(UUIDPrimaryKeyMixin, _PartnerColumns, AuditedMixin, Base):
         CheckConstraint(CODE_CHECK, name="code_format"),
         Index("ix_suppliers_name", "name"),
     )
+
+
+class SupplierPrice(UUIDPrimaryKeyMixin, Base):
+    """A dealer's (supplier's) price for a product, recorded at a point in time.
+
+    Rows are never updated: a new price is a new row, so the table is also the price history.
+    The dealers that supply a product are those with at least one price row for it; the
+    latest row per (supplier, product) is that dealer's current price.
+    """
+
+    __tablename__ = "supplier_prices"
+    __table_args__ = (
+        CheckConstraint("unit_price >= 0", name="unit_price_nonneg"),
+        Index("ix_supplier_prices_product_supplier", "product_id", "supplier_id", "recorded_at"),
+        Index("ix_supplier_prices_supplier_id", "supplier_id"),
+    )
+
+    supplier_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), fk("suppliers.id"), nullable=False
+    )
+    product_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), fk("products.id"), nullable=False
+    )
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    recorded_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), fk("users.id"))
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    supplier: Mapped[Supplier] = relationship(lazy="joined")
+    product: Mapped[Product] = relationship(lazy="joined")
 
 
 class Customer(UUIDPrimaryKeyMixin, _PartnerColumns, AuditedMixin, Base):

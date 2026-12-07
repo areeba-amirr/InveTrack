@@ -217,6 +217,7 @@ class Batch(UUIDPrimaryKeyMixin, Base):
             "unassigned_kg >= 0 AND unassigned_kg <= COALESCE(initial_kg, 0)",
             name="unassigned_kg_range",
         ),
+        CheckConstraint("unit_price IS NULL OR unit_price >= 0", name="unit_price_nonneg"),
         CheckConstraint("batch_code ~ '^[A-Z0-9][A-Z0-9_-]{3,47}$'", name="batch_code_format"),
         # Referenced by inventory_balances so a balance always carries the batch's quarantine flag.
         UniqueConstraint("id", "is_quarantine", name="uq_batches_quarantine_ref"),
@@ -230,9 +231,9 @@ class Batch(UUIDPrimaryKeyMixin, Base):
     product_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), fk("products.id"), nullable=False
     )
-    grade_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), fk("product_grades.id"), nullable=False
-    )
+    # grade / PO / GRN / inspection links are set for batches created through the receiving and
+    # quality workflow, and NULL for batches created directly by Stock In (migration 0009).
+    grade_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), fk("product_grades.id"))
     supplier_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), fk("suppliers.id"), nullable=False
     )
@@ -240,25 +241,23 @@ class Batch(UUIDPrimaryKeyMixin, Base):
     warehouse_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), fk("warehouses.id"), nullable=False
     )
-    po_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), fk("purchase_orders.id"), nullable=False
+    po_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), fk("purchase_orders.id"))
+    po_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), fk("purchase_order_items.id")
     )
-    po_item_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), fk("purchase_order_items.id"), nullable=False
+    grn_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), fk("goods_receipts.id"))
+    grn_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), fk("goods_receipt_items.id")
     )
-    grn_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), fk("goods_receipts.id"), nullable=False
-    )
-    grn_item_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), fk("goods_receipt_items.id"), nullable=False
-    )
-    inspection_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), fk("quality_inspections.id"), nullable=False
+    inspection_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), fk("quality_inspections.id")
     )
     #: UNIQUE: one batch per inspection result, so re-submitting cannot create duplicates.
-    inspection_result_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), fk("inspection_results.id"), unique=True, nullable=False
+    inspection_result_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), fk("inspection_results.id"), unique=True
     )
+    #: Purchase price per unit (simplified stock system; NULL for workflow batches).
+    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     is_quarantine: Mapped[bool] = mapped_column(Boolean, nullable=False)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default="PENDING_PUTAWAY"

@@ -17,10 +17,12 @@ from app.models.master import (
     CrateType,
     Customer,
     Product,
+    ProductBarcode,
     ProductCategory,
     ProductGrade,
     ShelfLifeRule,
     Supplier,
+    SupplierPrice,
 )
 from app.models.procurement import (
     DocumentSequence,
@@ -88,6 +90,7 @@ __all__ = [
     "IdempotencyRecord",
     "Permission",
     "Product",
+    "ProductBarcode",
     "ProductCategory",
     "ProductGrade",
     "PurchaseOrder",
@@ -95,6 +98,7 @@ __all__ = [
     "Role",
     "ShelfLifeRule",
     "Supplier",
+    "SupplierPrice",
     "User",
     "Warehouse",
     "WarehouseLocation",

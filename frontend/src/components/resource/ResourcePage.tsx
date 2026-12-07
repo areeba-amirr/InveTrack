@@ -5,9 +5,11 @@
  */
 
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQueryClient } from '@tanstack/react-query'
 import { Eye, MoreHorizontal, Pencil, Plus, Power, PowerOff } from 'lucide-react'
 import { type ReactNode, useCallback, useState } from 'react'
 import { type DefaultValues, type FieldValues, type Resolver, useForm, type UseFormReturn } from 'react-hook-form'
+import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import type { z } from 'zod'
 
@@ -65,6 +67,25 @@ export interface ResourceConfig<T extends Entity, F extends FieldValues> {
   deactivateDescription?: (row: T) => string
   /** Rendered after the page (e.g. extra dialogs owned by the caller). */
   after?: ReactNode
+  /** When set, clicking a row (or "View") opens this detail page instead of the view dialog. */
+  detailPath?: (row: T) => string
+  /**
+   * Extra step after the record itself was saved (e.g. uploading a product photo). If it fails,
+   * the record stays saved and the user is told what was not saved.
+   */
+  afterSave?: (saved: T, values: F) => Promise<void>
+}
+
+/** Runs `config.afterSave`; reports (does not throw) a failure, as the record itself is saved. */
+export async function runAfterSave<T extends Entity, F extends FieldValues>(config: ResourceConfig<T, F>, saved: T, values: F, refresh: () => Promise<unknown>) {
+  if (!config.afterSave) return
+  try {
+    await config.afterSave(saved, values)
+  } catch (err) {
+    toastError(err, `The ${config.noun} was saved, but not everything could be saved with it`)
+  } finally {
+    await refresh()
+  }
 }
 
 export interface RowAction {
@@ -77,6 +98,8 @@ export interface RowAction {
 
 export function ResourcePage<T extends Entity, F extends FieldValues>({ config }: { config: ResourceConfig<T, F> }) {
   const { can } = useAuth()
+  const navigate = useNavigate()
+  const qc = useQueryClient()
   const canRead = can(config.readPermission)
   const canManage = can(config.managePermission)
 
@@ -121,6 +144,7 @@ export function ResourcePage<T extends Entity, F extends FieldValues>({ config }
     setFormError(null)
     try {
       const saved = await save.mutateAsync({ mode: dialog.mode, row: dialog.row, values })
+      await runAfterSave(config, saved, values, () => qc.invalidateQueries({ queryKey: [config.path] }))
       toast.success(dialog.mode === 'create' ? `Created ${config.noun}` : `Saved ${config.noun}`, { description: config.rowLabel(saved) })
       setDialog(null)
     } catch (err) {
@@ -190,7 +214,7 @@ export function ResourcePage<T extends Entity, F extends FieldValues>({ config }
           isLoading={list.isPending}
           error={list.error}
           onRetry={() => void list.refetch()}
-          onRowClick={(r) => open(canManage ? 'edit' : 'view', r)}
+          onRowClick={(r) => (config.detailPath ? navigate(config.detailPath(r)) : open(canManage ? 'edit' : 'view', r))}
           empty={{
             title: q || status !== 'active' || Object.values(extra).some(Boolean) ? 'No matching records' : `No ${config.noun}s yet`,
             description: q ? 'Try a different search or status filter.' : canManage ? `Create the first ${config.noun} to get started.` : undefined,
@@ -203,7 +227,7 @@ export function ResourcePage<T extends Entity, F extends FieldValues>({ config }
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => open('view', row)}>
+                <DropdownMenuItem onSelect={() => (config.detailPath ? navigate(config.detailPath(row)) : open('view', row))}>
                   <Eye /> View
                 </DropdownMenuItem>
                 {canManage ? (
@@ -235,7 +259,7 @@ export function ResourcePage<T extends Entity, F extends FieldValues>({ config }
         title={dialog?.mode === 'create' ? `New ${config.noun}` : dialog?.mode === 'edit' ? `Edit ${config.noun}` : `View ${config.noun}`}
         description={dialog?.row ? config.rowLabel(dialog.row) : undefined}
         onSubmit={onSubmit}
-        submitting={save.isPending}
+        submitting={save.isPending || form.formState.isSubmitting}
         submitLabel={dialog?.mode === 'create' ? 'Create' : 'Save changes'}
         readOnly={dialog?.mode === 'view'}
         formError={formError}

@@ -64,6 +64,7 @@ export function TextField<F extends FieldValues>({
   autoComplete,
   inputMode,
   inputClassName,
+  list,
   ...p
 }: BaseProps<F> & {
   register: UseFormRegister<F>
@@ -72,6 +73,8 @@ export function TextField<F extends FieldValues>({
   autoComplete?: string
   inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode']
   inputClassName?: string
+  /** id of a <datalist> with suggestions. */
+  list?: string
 }) {
   const id = `f-${p.name}`
   return (
@@ -82,6 +85,7 @@ export function TextField<F extends FieldValues>({
         placeholder={placeholder}
         autoComplete={autoComplete}
         inputMode={inputMode}
+        list={list}
         disabled={p.disabled}
         aria-invalid={p.error ? true : undefined}
         aria-describedby={p.error ? `${id}-error` : undefined}

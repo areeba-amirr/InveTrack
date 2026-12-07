@@ -65,11 +65,16 @@ class ServiceUnavailable(DomainError):
 _CONSTRAINT_MESSAGES: dict[str, tuple[str | None, str]] = {
     "uq_users_email": ("email", "A user with this email already exists."),
     "uq_roles_code": ("code", "A role with this code already exists."),
-    "uq_products_sku": ("sku", "A product with this SKU already exists."),
+    "uq_products_sku": ("sku", "A product with this product code already exists."),
+    "uq_products_barcode": ("barcode", "Another product already has this barcode."),
+    "uq_product_barcodes_active_barcode": (
+        "barcodes",
+        "One of these barcodes was just registered for another product. Reload and try again.",
+    ),
     "uq_product_categories_code": ("code", "A category with this code already exists."),
     "uq_product_grades_code": ("code", "A grade with this code already exists."),
     "uq_crate_types_code": ("code", "A crate type with this code already exists."),
-    "uq_suppliers_code": ("code", "A supplier with this code already exists."),
+    "uq_suppliers_code": ("code", "A dealer with this code already exists."),
     "uq_customers_code": ("code", "A customer with this code already exists."),
     "uq_warehouses_code": ("code", "A warehouse with this code already exists."),
     "uq_warehouse_locations_full_code": (

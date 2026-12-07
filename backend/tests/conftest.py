@@ -37,7 +37,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
-def isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def isolated_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     """Tests never read a developer's backend/.env. The app's own engine is unconfigured;
     DB tests inject their session through the get_db dependency override instead."""
     # Never read backend/.env in tests (it may point at a developer's real database).
@@ -47,6 +47,7 @@ def isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
     monkeypatch.setenv("BUSINESS_TIMEZONE", "Asia/Karachi")
     monkeypatch.setenv("JWT_SECRET", TEST_JWT_SECRET)
+    monkeypatch.setenv("MEDIA_DIR", str(tmp_path / "media"))  # uploaded files: per-test folder
     for cached in (get_settings, get_engine, get_sessionmaker):
         cached.cache_clear()
     limiter.reset()  # rate-limit windows never carry over between tests

@@ -57,6 +57,9 @@ MOVEMENT_TYPES = (
     "RECONCILIATION_DECREASE",
     "WASTAGE",
     "DISPATCH",
+    # Simplified stock system (migration 0009): direct receiving and FIFO issuing.
+    "STOCK_IN",
+    "STOCK_OUT",
 )
 MOVEMENT_TYPES_SQL = ", ".join(f"'{t}'" for t in MOVEMENT_TYPES)
 
@@ -202,10 +205,10 @@ class InventoryMovement(UUIDPrimaryKeyMixin, Base):
         # Increases are positive, decreases negative (per type).
         CheckConstraint(
             "(movement_type IN ('PUTAWAY', 'QUARANTINE_PLACEMENT', 'TRANSFER_IN',"
-            " 'ADJUSTMENT_INCREASE', 'RECONCILIATION_INCREASE')"
+            " 'ADJUSTMENT_INCREASE', 'RECONCILIATION_INCREASE', 'STOCK_IN')"
             " AND crates_delta >= 0 AND kg_delta >= 0)"
             " OR (movement_type IN ('TRANSFER_OUT', 'ADJUSTMENT_DECREASE',"
-            " 'RECONCILIATION_DECREASE', 'WASTAGE', 'DISPATCH')"
+            " 'RECONCILIATION_DECREASE', 'WASTAGE', 'DISPATCH', 'STOCK_OUT')"
             " AND crates_delta <= 0 AND kg_delta <= 0)",
             name="delta_sign_matches_type",
         ),

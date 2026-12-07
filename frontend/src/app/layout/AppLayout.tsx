@@ -5,7 +5,7 @@ import { Outlet, useLocation } from 'react-router'
 import { AppSidebar } from '@/app/layout/AppSidebar'
 import { findNavItem } from '@/app/navigation'
 import { BackendStatusPill } from '@/components/BackendStatus'
-import { OfflineBanner, SyncIndicator, UpdatePrompt } from '@/components/offline/indicators'
+import { OfflineBanner, UpdatePrompt } from '@/components/offline/indicators'
 import { UserMenu } from '@/components/UserMenu'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -25,17 +25,10 @@ export function AppLayout() {
           <SidebarTrigger className="-ml-1" aria-label="Toggle navigation" />
           <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-5" />
           <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
-            {current?.group ? (
-              <>
-                <span className="hidden truncate text-muted-foreground sm:inline">{current.group}</span>
-                <span className="hidden text-muted-foreground/50 sm:inline">/</span>
-              </>
-            ) : null}
             <h1 className="truncate font-semibold">{current?.item.title ?? 'Not found'}</h1>
           </nav>
           <div className="ml-auto flex items-center gap-1.5">
             <BackendStatusPill />
-            <SyncIndicator />
             <Button
               variant="ghost"
               size="icon"
